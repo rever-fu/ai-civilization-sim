@@ -1,0 +1,1240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 文明模拟器 - 英雄纪元 (Gemini Powered)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Noto+Sans+SC:wght@400;700&display=swap');
+
+        body {
+            background-color: #1a202c;
+            font-family: 'Noto Sans SC', sans-serif;
+            overflow: hidden;
+        }
+        
+        .pixel-font { font-family: 'Press Start 2P', cursive; }
+
+        #game-canvas {
+            image-rendering: pixelated;
+            background-color: #567d46;
+            box-shadow: 0 0 30px rgba(0,0,0,0.6);
+            cursor: pointer;
+            transition: filter 0.2s;
+        }
+
+        .night-overlay {
+            pointer-events: none;
+            transition: opacity 2s ease;
+            background: rgba(5, 5, 20, 0.7);
+            mix-blend-mode: multiply;
+        }
+
+        /* 特效动画 */
+        @keyframes shake {
+            0% { transform: translate(1px, 1px) rotate(0deg); }
+            50% { transform: translate(-1px, 2px) rotate(-1deg); }
+            100% { transform: translate(1px, -2px) rotate(-1deg); }
+        }
+        .miracle-active { animation: shake 0.5s; filter: brightness(1.5) sepia(0.5) hue-rotate(-50deg); }
+        
+        @keyframes floatUp { from { transform: translateY(0); opacity: 1; } to { transform: translateY(-20px); opacity: 0; } }
+        .damage-text { position: absolute; color: red; font-weight: bold; animation: floatUp 1s forwards; pointer-events: none; }
+        
+        /* UI 元素 */
+        .ai-terminal {
+            background: rgba(10, 10, 15, 0.98);
+            border: 1px solid #4ade80;
+            color: #4ade80;
+            font-family: monospace;
+            text-shadow: 0 0 4px rgba(74, 222, 128, 0.5);
+        }
+        
+        .log-entry { border-bottom: 1px solid rgba(255,255,255,0.05); padding: 4px 0; font-size: 0.8rem; }
+        .log-entry.tech { color: #facc15; font-weight: bold; }
+        .log-entry.war { color: #f87171; font-weight: bold; }
+        .log-entry.build { color: #60a5fa; }
+        .log-entry.divine { color: #d8b4fe; font-weight: bold; text-shadow: 0 0 5px #a855f7; }
+        .log-entry.death { color: #9ca3af; font-style: italic; }
+        .log-entry.birth { color: #f472b6; font-weight: bold; }
+        .log-entry.evolve { color: #fbbf24; font-weight: bold; border: 1px solid #fbbf24; padding: 2px; text-align: center; margin: 4px 0; }
+
+        .selected-agent-ring {
+            position: absolute;
+            border: 2px dashed #fbbf24;
+            border-radius: 50%;
+            pointer-events: none;
+            animation: spin 4s linear infinite;
+            display: none;
+            z-index: 10;
+        }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+        
+        /* 滚动条 */
+        ::-webkit-scrollbar { width: 5px; }
+        ::-webkit-scrollbar-track { background: #000; }
+        ::-webkit-scrollbar-thumb { background: #333; border-radius: 2px; }
+    </style>
+</head>
+<body class="text-gray-200 h-screen w-screen flex flex-col lg:flex-row">
+
+    <!-- 左侧：游戏画面 -->
+    <div class="relative flex-1 h-2/3 lg:h-full flex items-center justify-center p-4 bg-gray-900 overflow-hidden">
+        <div class="relative" id="canvas-container">
+            <canvas id="game-canvas" width="800" height="600" class="rounded-lg border-4 border-gray-700"></canvas>
+            
+            <div id="selection-ring" class="selected-agent-ring w-12 h-12"></div>
+            <div id="night-mask" class="night-overlay absolute inset-0 opacity-0 rounded-lg pointer-events-none"></div>
+            
+            <!-- AI 思考弹窗 -->
+            <div id="ai-modal" class="hidden absolute inset-0 flex items-center justify-center z-50 bg-black/90 rounded-lg backdrop-blur-sm">
+                <div class="ai-terminal p-6 rounded w-3/4 max-w-2xl h-3/4 flex flex-col shadow-2xl">
+                    <h2 class="text-xl mb-4 pixel-font flex items-center gap-3 text-green-400">
+                        <span>🧠 CIVILIZATION CORE</span>
+                        <span class="text-xs font-sans bg-green-900 px-2 py-1 rounded text-green-200">Processing Era Data...</span>
+                    </h2>
+                    <div id="ai-thinking-text" class="flex-1 overflow-y-auto text-xs font-mono space-y-2 p-4 border border-green-800 bg-black/40 rounded mb-4"></div>
+                    <div class="h-2 w-full bg-gray-800 rounded overflow-hidden">
+                        <div id="ai-progress-bar" class="h-full bg-green-500 w-0 transition-all duration-300"></div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Game Over 弹窗 -->
+            <div id="game-over-modal" class="hidden absolute inset-0 z-50 bg-black/95 flex flex-col items-center justify-center p-10 text-center">
+                <h1 class="text-4xl text-red-500 pixel-font mb-4">CIVILIZATION EXTINCT</h1>
+                <div class="text-gray-400 mb-6 font-mono text-sm max-w-lg">
+                    文明止步于 <span id="final-year" class="text-white font-bold"></span> 年。<br>
+                    最高人口: <span id="max-pop" class="text-green-400"></span><br>
+                    掌握科技: <span id="final-tech" class="text-yellow-400"></span>
+                </div>
+                <div class="w-full text-left text-xs text-gray-500 mb-1 pixel-font">HISTORY LOG:</div>
+                <div id="history-log" class="h-64 w-full bg-gray-900 border border-gray-700 p-4 overflow-y-auto text-left font-mono text-xs text-gray-400 mb-6 shadow-inner"></div>
+                <button onclick="location.reload()" class="bg-gray-700 hover:bg-gray-600 text-white px-6 py-2 rounded pixel-font border border-gray-500 transition hover:scale-105">RESTART WORLD</button>
+            </div>
+
+            <!-- 采访/交互弹窗 -->
+            <div id="chat-modal" class="hidden absolute bottom-4 left-1/2 transform -translate-x-1/2 w-3/4 max-w-lg bg-gray-800 border-t-4 border-purple-500 rounded-lg p-4 shadow-2xl z-40">
+                <div class="flex justify-between items-center mb-2">
+                    <h3 class="font-bold text-purple-300 pixel-font" id="chat-title">INTERACT</h3>
+                    <button onclick="closeChat()" class="text-gray-400 hover:text-white text-xl">&times;</button>
+                </div>
+                <div id="chat-content" class="text-sm min-h-[60px] mb-3 text-gray-200 leading-relaxed bg-gray-900 p-3 rounded border border-gray-700"></div>
+                <button id="btn-ask-gemini" onclick="askSelectedAgent()" class="w-full bg-indigo-700 hover:bg-indigo-600 text-white font-bold py-2 px-4 rounded transition-all text-xs pixel-font">
+                    ✨ 询问 Gemini
+                </button>
+            </div>
+
+            <!-- 顶部 HUD -->
+            <div class="absolute top-4 left-4 right-4 flex justify-between pointer-events-none">
+                <!-- 天气与预言 -->
+                <div class="bg-blue-900/90 p-3 rounded border-l-4 border-blue-400 shadow-lg max-w-[250px] pointer-events-auto">
+                    <div class="text-xs text-blue-300 mb-1">WEATHER / PROPHECY</div>
+                    <div id="weather-display" class="font-bold text-white">☀️ 创世纪元年</div>
+                    <div id="oracle-text" class="text-[10px] text-blue-200 mt-1 italic hidden"></div>
+                </div>
+
+                <!-- 状态与人口 -->
+                <div class="flex gap-2">
+                    <div class="bg-gray-800/90 p-3 rounded border-b-4 border-green-500 shadow-lg text-center min-w-[80px]">
+                        <div class="text-[10px] text-gray-400 mb-1">POPULATION</div>
+                        <div id="hud-pop-count" class="text-xl font-bold text-green-400 pixel-font">0</div>
+                    </div>
+                    <div class="bg-gray-800/90 p-3 rounded border-b-4 border-gray-500 shadow-lg text-center min-w-[80px]">
+                        <div class="text-[10px] text-gray-400 mb-1">CONN</div>
+                        <div id="connection-status" class="text-xs font-bold text-gray-400 pixel-font mt-1">INIT</div>
+                    </div>
+                </div>
+
+                <!-- 时间与控制 -->
+                <div class="bg-gray-800/90 p-3 rounded border-r-4 border-yellow-500 shadow-lg text-right pointer-events-auto">
+                    <div id="clock-time" class="text-2xl font-bold text-yellow-500 pixel-font">06:00</div>
+                    <div id="clock-day" class="text-xs text-gray-400 mt-1 mb-2">Year 1</div>
+                    <div class="flex gap-2 justify-end">
+                        <button onclick="togglePause()" id="btn-pause" class="bg-gray-700 hover:bg-gray-600 text-white px-2 py-1 rounded text-xs border border-gray-500 w-8" title="暂停/继续">⏸️</button>
+                        <button onclick="skipYear()" class="bg-blue-700 hover:bg-blue-600 text-white px-2 py-1 rounded text-xs border border-blue-500" title="跳过一年">⏩ 跳过</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 科技/发明通知 -->
+            <div id="tech-notification" class="absolute bottom-20 left-1/2 transform -translate-x-1/2 tech-popup p-4 rounded-lg shadow-xl hidden z-30 text-center">
+                <div class="text-yellow-400 pixel-font text-xs mb-1">💡 NEW INVENTION</div>
+                <div id="tech-name" class="text-white font-bold text-lg"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 右侧：文明面板 -->
+    <div class="w-full lg:w-96 bg-gray-800 border-l border-gray-700 flex flex-col h-1/3 lg:h-full z-20 shadow-xl">
+        <div class="p-4 bg-gray-900 border-b border-gray-700">
+            <h1 class="text-lg font-bold text-purple-400 pixel-font mb-2">CIVILIZATION LOG</h1>
+            
+            <!-- 资源概览 -->
+            <div class="grid grid-cols-3 gap-2 mb-3">
+                <div class="bg-gray-800 p-2 rounded text-center border border-gray-700">
+                    <div class="text-[10px] text-gray-400">WOOD</div>
+                    <div id="res-wood" class="text-green-400 font-bold">0</div>
+                </div>
+                <div class="bg-gray-800 p-2 rounded text-center border border-gray-700">
+                    <div class="text-[10px] text-gray-400">STONE</div>
+                    <div id="res-stone" class="text-gray-300 font-bold">0</div>
+                </div>
+                <div class="bg-gray-800 p-2 rounded text-center border border-gray-700">
+                    <div class="text-[10px] text-gray-400">FOOD</div>
+                    <div id="res-food" class="text-orange-400 font-bold">0</div>
+                </div>
+            </div>
+
+            <!-- 部落概览 -->
+            <div class="bg-gray-800 p-2 rounded border border-gray-700 mb-2">
+                <div class="text-[10px] text-gray-400 mb-1">ACTIVE FACTIONS (部落)</div>
+                <div id="factions-list" class="flex flex-wrap gap-2 text-xs min-h-[20px]">
+                    <span class="text-gray-500 italic">暂无部落形成...</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 角色列表 -->
+        <div class="flex-1 overflow-y-auto p-2 space-y-2 bg-gray-800" id="agents-panel"></div>
+
+        <!-- 神迹输入框 -->
+        <div class="p-3 bg-gray-900 border-t border-gray-700">
+            <div class="text-xs text-purple-400 font-bold mb-1 pixel-font">✨ DIVINE INTERVENTION</div>
+            <div class="flex gap-2">
+                <input type="text" id="miracle-input" placeholder="输入神旨..." class="flex-1 bg-gray-800 border border-gray-600 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-purple-500">
+                <button onclick="castDivineIntervention()" id="btn-miracle" class="bg-purple-600 hover:bg-purple-500 text-white px-3 py-1 rounded text-xs font-bold">施法</button>
+            </div>
+        </div>
+
+        <!-- 全局日志 -->
+        <div class="h-40 bg-black border-t border-gray-600 p-3 overflow-y-auto font-mono text-xs flex flex-col gap-1" id="system-log">
+            <div class="log-entry text-green-500">> 世界初始化完成...</div>
+        </div>
+        
+        <!-- 已知科技 -->
+        <div class="bg-gray-900 p-2 border-t border-gray-700 text-[10px]">
+            <span class="text-gray-500">KNOWLEDGE: </span>
+            <span id="tech-list" class="text-yellow-200">原始本能</span>
+        </div>
+    </div>
+
+<script>
+const apiKey = ""; 
+const CONFIG = {
+    DAY_DURATION_SECONDS: 30, // 30s = 2 years
+    FPS: 30,
+    CANVAS_WIDTH: 800,
+    CANVAS_HEIGHT: 600,
+    NIGHT_START_HOUR: 22, 
+    DAY_START_HOUR: 6,
+    MAX_POPULATION: 1000 // 提升到1000人
+};
+
+const ENTITY_TYPES = {
+    TREE: { type: 'tree', char: '🌲', color: '#2d6a4f', name: '树木' },
+    ROCK: { type: 'rock', char: '🪨', color: '#6c757d', name: '岩石' },
+    BUSH: { type: 'bush', char: '🫐', color: '#d4a373', name: '浆果丛' },
+    STRUCTURE: { type: 'structure', char: '🏗️', color: '#fbbf24', name: '建筑' },
+    GRAVE: { type: 'grave', char: '🪦', color: '#9ca3af', name: '墓碑' }
+};
+
+const ANIMAL_TYPES = {
+    RABBIT: { type: 'animal', char: '🐇', name: '兔子', meat: 10, speed: 1.0 },
+    BOAR: { type: 'animal', char: '🐗', name: '野猪', meat: 30, speed: 0.8 },
+    DEER: { type: 'animal', char: '🦌', name: '鹿', meat: 40, speed: 1.2 }
+};
+
+const ROLES = {
+    KING: { name: '国王', char: '👑', color: '#fbbf24' }, 
+    QUEEN: { name: '女王', char: '👑', color: '#fbbf24' },
+    HERO: { name: '英雄', char: '🗡️', color: '#60a5fa' },
+    BRAVE: { name: '勇者', char: '🛡️', color: '#f87171' },
+    NONE: { name: '', char: '', color: '#fff' }
+};
+
+const AGENT_STATES = {
+    IDLE: '思考中',
+    MOVING: '移动',
+    GATHERING: '采集',
+    HUNTING: '狩猎',
+    BUILDING: '建造',
+    RESEARCHING: '发明创造',
+    SOCIALIZING: '社交',
+    SLEEPING: '休息',
+    FIGHTING: '⚔️ 战斗'
+};
+
+const NAMES = ["阿特拉斯", "盖亚", "普罗米修斯", "赫拉", "赫尔墨斯", "阿波罗", "雅典娜", "阿瑞斯", "洛基", "索尔", "奥丁", "伊芙", "亚当", "女娲", "伏羲", "炎帝", "黄帝", "大禹", "亚瑟", "贞德"];
+const PERSONALITIES = ["极客发明家", "好战的领袖", "和平主义者", "贪婪的商人", "神秘的祭司", "勤劳的工匠", "天真的孩子"];
+
+/**
+ * MOCK AI ENGINE (OFFLINE MODE)
+ * Provides 1000+ combinations of random events when API fails.
+ */
+class MockAI {
+    static getTech() {
+        const techs = ["轮子", "文字", "青铜冶炼", "灌溉", "数学", "天文学", "草药学", "法律", "建筑学", "航海术", "铁器", "指南针", "造纸术", "印刷术", "火药", "哲学", "戏剧", "货币", "历法", "制图学"];
+        return techs[Math.floor(Math.random() * techs.length)];
+    }
+
+    static getOracle() {
+        const subjects = ["天空", "大地", "海洋", "森林", "先祖", "星辰", "风暴"];
+        const verbs = ["预示着", "低语着", "警告着", "祝福着", "注视着", "呼唤着"];
+        const outcomes = ["丰收", "灾难", "变革", "和平", "战争", "奇迹", "繁荣"];
+        return `${subjects[Math.floor(Math.random()*subjects.length)]}${verbs[Math.floor(Math.random()*verbs.length)]}${outcomes[Math.floor(Math.random()*outcomes.length)]}。`;
+    }
+
+    static generateNightCycle(state) {
+        // Simple logic simulation
+        const response = {
+            invention: null,
+            factions_update: [],
+            agent_plans: [],
+            oracle: this.getOracle()
+        };
+
+        // Invention chance (10%)
+        if(Math.random() < 0.1) {
+            response.invention = { name: this.getTech(), description: "古代智慧的结晶", unlocked: true };
+        }
+
+        // Faction Logic
+        if(state.population > 10 && state.factions.length < 3 && Math.random() < 0.2) {
+            const fNames = ["龙", "虎", "鹰", "熊", "狼", "凤"];
+            response.factions_update.push({
+                action: 'create',
+                name: fNames[Math.floor(Math.random()*fNames.length)] + "部落",
+                color: `hsl(${Math.random()*360}, 70%, 50%)`,
+                members: [] // Logic handled by game state for assignment
+            });
+        }
+
+        // Agent Plans
+        state.agentsSample.forEach(a => {
+            const actions = ["gather", "hunt", "social", "research"];
+            const act = actions[Math.floor(Math.random() * actions.length)];
+            let target = null;
+            if (act === 'build') target = "简易营地";
+            
+            response.agent_plans.push({
+                agentName: a.name,
+                thought: "决定听从内心的召唤。",
+                actions: [{ type: act, target: target }]
+            });
+        });
+
+        return response;
+    }
+
+    static generateMiracle(command) {
+        // Keyword matching for offline miracles
+        const cmd = command.toLowerCase();
+        let effect = { narrative: "神力在空气中激荡，但什么也没发生...", resources_delta: null, spawn_entity: null, destroy_entity_type: null, agent_effect: null };
+
+        if(cmd.includes("树") || cmd.includes("林") || cmd.includes("木")) {
+            effect = { narrative: "大地颤抖，森林拔地而起！", spawn_entity: { type: "tree", count: 10 } };
+        } else if(cmd.includes("石") || cmd.includes("岩")) {
+            effect = { narrative: "巨石从天而降！", spawn_entity: { type: "rock", count: 8 } };
+        } else if(cmd.includes("食") || cmd.includes("肉") || cmd.includes("粮")) {
+            effect = { narrative: "天赐甘露，食物变得充沛。", resources_delta: { food: 50, wood: 0, stone: 0 } };
+        } else if(cmd.includes("死") || cmd.includes("杀") || cmd.includes("雷")) {
+            effect = { narrative: "天罚降临，生灵涂炭...", agent_effect: { energy_delta: -30, mood: "scared" }, destroy_entity_type: "tree" };
+        } else if(cmd.includes("生") || cmd.includes("育") || cmd.includes("人")) {
+             effect = { narrative: "生命之光照耀大地，人们精力充沛。", agent_effect: { energy_delta: 50, mood: "inspired" } };
+        } else {
+            // Random Chaos
+            const randomEvents = [
+                { narrative: "一场温和的雨滋润了大地。", resources_delta: { food: 10 } },
+                { narrative: "狂风大作，吹倒了一些树木。", destroy_entity_type: "tree" },
+                { narrative: "野兽群迁徙经过。", spawn_entity: { type: "animal", count: 5 } },
+                { narrative: "神秘的流星划过天际。", agent_effect: { energy_delta: 10, mood: "inspired" } }
+            ];
+            effect = randomEvents[Math.floor(Math.random() * randomEvents.length)];
+        }
+        return effect;
+    }
+
+    static generateDialogue(agent) {
+        const personalities = {
+            "好战的领袖": ["我们要征服这片土地！", "力量就是一切。", "时刻准备战斗。"],
+            "和平主义者": ["愿世界和平。", "不要争吵了。", "这朵花真美。"],
+            "贪婪的商人": ["这东西值多少钱？", "资源就是生命。", "我在寻找商机。"],
+            "默认": ["今天天气不错。", "我想吃点东西。", "活着真好。"]
+        };
+        const lines = personalities[agent.personality] || personalities["默认"];
+        return lines[Math.floor(Math.random() * lines.length)];
+    }
+}
+
+// Helper for Gemini with Fallback
+async function callGemini(prompt, isJson = false) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+    const payload = { 
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: isJson ? "application/json" : "text/plain" }
+    };
+    
+    // Update UI status
+    const statusEl = document.getElementById('connection-status');
+    statusEl.innerText = "CONN...";
+    statusEl.className = "text-xs font-bold text-yellow-400 pixel-font mt-1";
+
+    for (let i = 0; i < 2; i++) { // Reduced retries for faster fallback
+        try {
+            const res = await fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
+            if(!res.ok) throw new Error(res.status);
+            const data = await res.json();
+            
+            // Success
+            statusEl.innerText = "ONLINE";
+            statusEl.className = "text-xs font-bold text-green-400 pixel-font mt-1";
+            return data.candidates?.[0]?.content?.parts?.[0]?.text;
+        } catch(e) { 
+            console.warn("API Attempt failed", e);
+            await new Promise(r => setTimeout(r, 1000)); 
+        }
+    }
+    
+    // Fail -> Offline Mode
+    statusEl.innerText = "OFFLINE";
+    statusEl.className = "text-xs font-bold text-gray-400 pixel-font mt-1";
+    return null;
+}
+
+let selectedAgentId = null;
+
+class Animal {
+    constructor() {
+        this.id = Math.random().toString(36).substr(2);
+        const r = Math.random();
+        if(r < 0.6) this.species = ANIMAL_TYPES.RABBIT;
+        else if(r < 0.9) this.species = ANIMAL_TYPES.BOAR;
+        else this.species = ANIMAL_TYPES.DEER;
+        
+        this.x = Math.random() * CONFIG.CANVAS_WIDTH;
+        this.y = Math.random() * CONFIG.CANVAS_HEIGHT;
+        this.moveTimer = 0;
+        this.target = null;
+    }
+    
+    update() {
+        this.moveTimer++;
+        if(this.moveTimer > 100) {
+            this.moveTimer = 0;
+            this.target = { 
+                x: Math.max(20, Math.min(CONFIG.CANVAS_WIDTH-20, this.x + (Math.random()-0.5)*200)), 
+                y: Math.max(20, Math.min(CONFIG.CANVAS_HEIGHT-20, this.y + (Math.random()-0.5)*200)) 
+            };
+        }
+        
+        if(this.target) {
+            const dx = this.target.x - this.x;
+            const dy = this.target.y - this.y;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            if(dist < 5) this.target = null;
+            else {
+                this.x += (dx/dist) * (0.5 * this.species.speed);
+                this.y += (dy/dist) * (0.5 * this.species.speed);
+            }
+        }
+    }
+}
+
+class Agent {
+    constructor(name, personality, age = 18, parents = null) {
+        this.id = Math.random().toString(36).substr(2);
+        this.name = name;
+        this.personality = personality;
+        this.age = age;
+        this.maxAge = 60 + Math.floor(Math.random() * 30);
+        
+        this.gender = Math.random() > 0.5 ? 'Male' : 'Female'; 
+        this.role = ROLES.NONE; // 职业/身份
+        
+        this.parents = parents;
+        this.x = Math.random() * 600 + 100;
+        this.y = Math.random() * 400 + 100;
+        this.color = `hsl(${Math.random() * 360}, 70%, 60%)`;
+        
+        this.factionId = null;
+        this.relationships = {};
+        
+        this.energy = 100;
+        this.state = AGENT_STATES.IDLE;
+        this.target = null;
+        this.memories = [];
+        this.planQueue = [];
+    }
+
+    update() {
+        if(gameState.nightMode || gameState.isGameOver) return;
+        if(this.state === AGENT_STATES.SLEEPING) return;
+
+        if(this.target) {
+            const dx = this.target.x - this.x;
+            const dy = this.target.y - this.y;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            if(dist < 5) this.completeAction();
+            else {
+                this.x += (dx/dist) * 1.5;
+                this.y += (dy/dist) * 1.5;
+            }
+        } else {
+            this.nextPlan();
+        }
+    }
+
+    nextPlan() {
+        if(this.planQueue.length === 0) {
+            if(Math.random() < 0.3) {
+                 this.planQueue.push({ type: 'wander' });
+            } else {
+                if(this.energy < 60 && gameState.animals.length > 0) {
+                    const prey = gameState.animals[Math.floor(Math.random()*gameState.animals.length)];
+                    this.planQueue.push({ type: 'hunt', targetId: prey.id });
+                } else {
+                    const res = findNearestResource(this);
+                    if(res) this.planQueue.push({ type: 'gather', targetId: res.id });
+                    else this.planQueue.push({ type: 'wander' });
+                }
+            }
+        }
+        
+        const task = this.planQueue.shift();
+        this.executeTask(task);
+    }
+
+    executeTask(task) {
+        if(!task) return;
+        
+        if(task.type === 'wander') {
+            this.state = AGENT_STATES.MOVING;
+            this.target = { 
+                x: Math.max(50, Math.min(750, this.x + (Math.random()-0.5)*200)), 
+                y: Math.max(50, Math.min(550, this.y + (Math.random()-0.5)*200)) 
+            };
+        }
+        else if(task.type === 'gather') {
+            const obj = gameState.mapObjects.find(o => o.id === task.targetId);
+            if(obj && obj.type !== ENTITY_TYPES.GRAVE) {
+                this.state = AGENT_STATES.GATHERING;
+                this.target = { x: obj.x, y: obj.y };
+                this.currentTargetObj = obj;
+            } else this.state = AGENT_STATES.IDLE;
+        }
+        else if(task.type === 'hunt') {
+            const anim = gameState.animals.find(a => a.id === task.targetId);
+            if(anim) {
+                this.state = AGENT_STATES.HUNTING;
+                this.target = { x: anim.x, y: anim.y };
+                this.currentTargetObj = anim;
+            } else this.state = AGENT_STATES.IDLE;
+        }
+        else if(task.type === 'build') {
+            this.state = AGENT_STATES.BUILDING;
+            this.target = { x: this.x + (Math.random()-0.5)*50, y: this.y + (Math.random()-0.5)*50 };
+            this.buildType = task.structureName || "简易营地";
+        }
+        else if(task.type === 'research') {
+            this.state = AGENT_STATES.RESEARCHING;
+            this.target = { x: this.x, y: this.y };
+            setTimeout(() => this.completeAction(), 2000); 
+        }
+        else if(task.type === 'social') {
+            const friend = gameState.agents.find(a => a.id !== this.id);
+            if(friend) {
+                this.state = AGENT_STATES.SOCIALIZING;
+                this.target = { x: friend.x, y: friend.y };
+                this.socialTarget = friend;
+            }
+        }
+    }
+
+    completeAction() {
+        this.target = null;
+        
+        if(this.state === AGENT_STATES.GATHERING && this.currentTargetObj) {
+            const idx = gameState.mapObjects.indexOf(this.currentTargetObj);
+            if(idx > -1) {
+                gameState.mapObjects.splice(idx, 1);
+                gameState.addResource(this.currentTargetObj.type.type, 5);
+                this.memories.push(`采集了 ${this.currentTargetObj.type.name}。`);
+                this.energy -= 10;
+            }
+        }
+        else if(this.state === AGENT_STATES.HUNTING && this.currentTargetObj) {
+            const idx = gameState.animals.indexOf(this.currentTargetObj);
+            if(idx > -1) {
+                const meat = this.currentTargetObj.species.meat;
+                gameState.animals.splice(idx, 1);
+                gameState.globalResources.food += meat;
+                updateResourceUI();
+                this.memories.push(`狩猎了 ${this.currentTargetObj.species.name}，获得食物。`);
+                this.energy -= 15;
+            }
+        }
+        else if(this.state === AGENT_STATES.BUILDING) {
+            if(gameState.globalResources.wood >= 10 && gameState.globalResources.stone >= 5) {
+                gameState.globalResources.wood -= 10;
+                gameState.globalResources.stone -= 5;
+                updateResourceUI();
+                gameState.structures.push({
+                    x: this.x, y: this.y, name: this.buildType, char: '⛺', builder: this.name
+                });
+                gameState.addLog(`${this.name} 建造了 ${this.buildType}！`, 'build');
+                this.memories.push(`成功建造了 ${this.buildType}。`);
+            }
+        }
+        else if(this.state === AGENT_STATES.RESEARCHING) {
+             this.memories.push("思考了宇宙的奥秘。");
+             this.energy -= 5;
+        }
+        else if(this.state === AGENT_STATES.SOCIALIZING && this.socialTarget) {
+            const targetId = this.socialTarget.id;
+            const currentRel = this.relationships[targetId] || 0;
+            const change = Math.floor(Math.random() * 10) - 2;
+            this.relationships[targetId] = Math.min(100, Math.max(-100, currentRel + change));
+            this.memories.push(`和 ${this.socialTarget.name} 聊了会天。`);
+        }
+
+        this.state = AGENT_STATES.IDLE;
+        this.currentTargetObj = null;
+    }
+}
+
+class GameState {
+    constructor() {
+        this.time = CONFIG.DAY_START_HOUR * 60; 
+        this.day = 1; // Years
+        this.paused = false;
+        this.nightMode = false;
+        this.isGameOver = false;
+        this.maxPopulation = 0;
+        
+        this.globalResources = { wood: 0, stone: 0, food: 200 }; 
+        this.knowledge = ["原始本能"];
+        this.factions = [];
+        this.logs = [];
+        
+        this.agents = [];
+        this.animals = [];
+        this.mapObjects = [];
+        this.structures = [];
+        
+        this.initWorld();
+    }
+
+    initWorld() {
+        for(let i=0; i<60; i++) { 
+            const r = Math.random();
+            let type = ENTITY_TYPES.TREE;
+            if(r > 0.6) type = ENTITY_TYPES.ROCK;
+            if(r > 0.9) type = ENTITY_TYPES.BUSH;
+            this.mapObjects.push({ x: Math.random()*CONFIG.CANVAS_WIDTH, y: Math.random()*CONFIG.CANVAS_HEIGHT, type: type, id: Math.random().toString(36).substr(2) });
+        }
+        for(let i=0; i<10; i++) this.animals.push(new Animal()); 
+    }
+
+    spawnAgent(parents = null) {
+        let name = NAMES[Math.floor(Math.random() * NAMES.length)];
+        if(parents) name = "小" + parents[0];
+        
+        const role = PERSONALITIES[Math.floor(Math.random() * PERSONALITIES.length)];
+        const agent = new Agent(name, role, parents ? 0 : 18, parents);
+        
+        if(parents) {
+            const p1 = this.agents.find(a => a.name === parents[0]);
+            if (p1 && p1.factionId) {
+                const faction = this.factions.find(f => f.id === p1.factionId);
+                if(faction) {
+                    agent.factionId = faction.id;
+                    faction.members.push(agent.id);
+                }
+            }
+        }
+
+        this.agents.push(agent);
+        
+        if (!parents && this.agents.length <= 50) {
+        } else {
+            this.addLog(`${name} (${agent.gender === 'Male' ? '♂' : '♀'}) 诞生了。`, 'birth');
+        }
+        
+        if(this.agents.length > this.maxPopulation) this.maxPopulation = this.agents.length;
+        renderAgentsList();
+    }
+
+    addResource(type, amount) {
+        if(type === 'tree') this.globalResources.wood += amount;
+        if(type === 'rock') this.globalResources.stone += amount;
+        if(type === 'bush') this.globalResources.food += amount;
+        updateResourceUI();
+    }
+
+    addLog(msg, type='normal') {
+        const entry = { text: `[Year ${this.day}] ${msg}`, type };
+        this.logs.push(entry);
+        const logPanel = document.getElementById('system-log');
+        const div = document.createElement('div');
+        div.className = `log-entry ${type}`;
+        div.innerText = entry.text;
+        logPanel.appendChild(div);
+        logPanel.scrollTop = logPanel.scrollHeight;
+    }
+}
+
+const gameState = new GameState();
+for(let i=0; i<50; i++) gameState.spawnAgent();
+
+const canvas = document.getElementById('game-canvas');
+const ctx = canvas.getContext('2d');
+
+function togglePause() {
+    gameState.paused = !gameState.paused;
+    document.getElementById('btn-pause').innerText = gameState.paused ? "▶️" : "⏸️";
+}
+
+function skipYear() {
+    gameState.time = CONFIG.NIGHT_START_HOUR * 60; // Jump to night trigger
+    if (gameState.paused) togglePause();
+}
+
+function updateResourceUI() {
+    document.getElementById('res-wood').innerText = gameState.globalResources.wood;
+    document.getElementById('res-stone').innerText = gameState.globalResources.stone;
+    document.getElementById('res-food').innerText = gameState.globalResources.food;
+    document.getElementById('hud-pop-count').innerText = gameState.agents.length;
+}
+
+function renderAgentsList() {
+    const panel = document.getElementById('agents-panel');
+    panel.innerHTML = '';
+    
+    const factionPanel = document.getElementById('factions-list');
+    const activeFactions = gameState.factions.filter(f => f.members.length > 0);
+    
+    if(activeFactions.length > 0) {
+        factionPanel.innerHTML = activeFactions.map(f => `<span class="px-2 py-1 rounded text-white" style="background:${f.color}">${f.name} (${f.members.length})</span>`).join('');
+    } else {
+        factionPanel.innerHTML = '<span class="text-gray-500 italic">暂无部落形成...</span>';
+    }
+
+    gameState.agents.forEach(agent => {
+        const isSelected = agent.id === selectedAgentId;
+        const faction = gameState.factions.find(f => f.id === agent.factionId);
+        
+        const div = document.createElement('div');
+        div.className = `p-2 rounded text-xs border-l-4 cursor-pointer transition-all ${isSelected ? 'bg-gray-700 border-yellow-400' : 'bg-gray-800 border-gray-600'}`;
+        div.style.borderLeftColor = faction ? faction.color : agent.color;
+        
+        div.onclick = (e) => {
+            e.stopPropagation();
+            selectedAgentId = agent.id;
+            updateSelectionRing();
+            renderAgentsList();
+        };
+
+        const genderSymbol = agent.gender === 'Male' ? '<span class="text-blue-400">♂</span>' : '<span class="text-pink-400">♀</span>';
+        const factionName = faction ? `<span style="color:${faction.color}">[${faction.name}]</span>` : '<span class="text-gray-600">[无]</span>';
+        const roleIcon = agent.role !== ROLES.NONE ? `<span title="${agent.role.name}">${agent.role.char}</span>` : '';
+
+        div.innerHTML = `
+            <div class="flex justify-between font-bold">
+                <span>${roleIcon} ${genderSymbol} ${agent.name}</span>
+                <span class="text-xs text-gray-500">${agent.age}岁</span>
+            </div>
+            <div class="text-[10px] mt-1 mb-1">${factionName}</div>
+            <div class="text-gray-400 flex justify-between">
+                <span>${agent.state}</span>
+                <span class="${agent.energy < 30 ? 'text-red-400' : 'text-green-400'}">E:${Math.floor(agent.energy)}</span>
+            </div>
+        `;
+        panel.appendChild(div);
+    });
+    
+    document.getElementById('hud-pop-count').innerText = gameState.agents.length;
+}
+
+function updateSelectionRing() {
+    const ring = document.getElementById('selection-ring');
+    const agent = gameState.agents.find(a => a.id === selectedAgentId);
+    if(agent) {
+        ring.style.display = 'block';
+        ring.style.left = (agent.x - 24) + 'px';
+        ring.style.top = (agent.y - 24) + 'px';
+    } else {
+        ring.style.display = 'none';
+    }
+}
+
+// DIVINE INTERVENTION
+async function castDivineIntervention() {
+    const input = document.getElementById('miracle-input');
+    const btn = document.getElementById('btn-miracle');
+    const command = input.value.trim();
+    if(!command) return;
+    
+    btn.innerText = "施法中...";
+    btn.disabled = true;
+    
+    const prompt = `
+    You are the game engine for a God Simulation game. User Command: "${command}".
+    Interpret into JSON.
+    Available Entity Types: "tree", "rock", "bush", "animal".
+    RESPONSE JSON:
+    {
+        "narrative": "Chinese sentence",
+        "resources_delta": { "wood": 0, "stone": 0, "food": 0 },
+        "spawn_entity": { "type": "tree"|"rock"|"bush"|"animal"|null, "count": 0 },
+        "destroy_entity_type": "tree"|"rock"|"bush"|"animal"|null,
+        "agent_effect": { "energy_delta": 0, "mood": "inspired"|"scared"|null }
+    }
+    `;
+
+    try {
+        const raw = await callGemini(prompt, true);
+        // If API fails, raw will be null
+        let effect;
+        if (raw) {
+            effect = JSON.parse(raw);
+        } else {
+            // OFFLINE MODE
+            effect = MockAI.generateMiracle(command);
+        }
+
+        if(effect) {
+            gameState.addLog(`⚡ 神迹: ${effect.narrative}`, 'divine');
+            if(effect.resources_delta) {
+                gameState.globalResources.wood += effect.resources_delta.wood || 0;
+                gameState.globalResources.stone += effect.resources_delta.stone || 0;
+                gameState.globalResources.food += effect.resources_delta.food || 0;
+                updateResourceUI();
+            }
+            if(effect.spawn_entity && effect.spawn_entity.count > 0) {
+                if(effect.spawn_entity.type === 'animal') {
+                    for(let i=0; i<effect.spawn_entity.count; i++) gameState.animals.push(new Animal());
+                } else {
+                    let typeObj = ENTITY_TYPES.TREE;
+                    if(effect.spawn_entity.type === 'rock') typeObj = ENTITY_TYPES.ROCK;
+                    if(effect.spawn_entity.type === 'bush') typeObj = ENTITY_TYPES.BUSH;
+                    for(let i=0; i<effect.spawn_entity.count; i++) {
+                         gameState.mapObjects.push({
+                            x: Math.random() * CONFIG.CANVAS_WIDTH,
+                            y: Math.random() * CONFIG.CANVAS_HEIGHT,
+                            type: typeObj,
+                            id: Math.random().toString(36).substr(2)
+                        });
+                    }
+                }
+            }
+            if(effect.destroy_entity_type) {
+                if(effect.destroy_entity_type === 'animal') gameState.animals = [];
+                else gameState.mapObjects = gameState.mapObjects.filter(o => o.type.type !== effect.destroy_entity_type);
+            }
+            if(effect.agent_effect) {
+                gameState.agents.forEach(a => {
+                    a.energy = Math.min(100, Math.max(0, a.energy + (effect.agent_effect.energy_delta || 0)));
+                });
+                renderAgentsList();
+            }
+            document.getElementById('game-canvas').classList.add('miracle-active');
+            setTimeout(() => document.getElementById('game-canvas').classList.remove('miracle-active'), 500);
+        }
+    } catch(e) { console.error(e); gameState.addLog("❌ 施法失败...", 'urgent'); }
+    
+    input.value = '';
+    btn.innerText = "施法";
+    btn.disabled = false;
+}
+
+function triggerGameOver() {
+    gameState.isGameOver = true;
+    gameState.paused = true;
+    document.getElementById('game-over-modal').classList.remove('hidden');
+    document.getElementById('final-year').innerText = gameState.day;
+    document.getElementById('max-pop').innerText = gameState.maxPopulation;
+    document.getElementById('final-tech').innerText = gameState.knowledge.join(', ');
+    
+    const history = gameState.logs.map(l => l.text).join('<br>');
+    document.getElementById('history-log').innerHTML = history;
+}
+
+// NIGHT CYCLE
+async function runNightCycle() {
+    gameState.nightMode = true;
+    gameState.paused = true; // Ensure game is paused during AI processing
+    
+    document.getElementById('night-mask').style.opacity = 1;
+    const modal = document.getElementById('ai-modal');
+    modal.classList.remove('hidden');
+    
+    const terminal = document.getElementById('ai-thinking-text');
+    const progress = document.getElementById('ai-progress-bar');
+    terminal.innerHTML = '';
+    
+    function logTerm(text, color='#4ade80') {
+        const p = document.createElement('div');
+        p.innerHTML = `<span style="color:${color}">></span> ${text}`;
+        terminal.appendChild(p);
+        terminal.scrollTop = terminal.scrollHeight;
+    }
+
+    logTerm("PROCESSING CYCLE...", "#fff");
+    progress.style.width = "20%";
+
+    // 1. Aging & Death
+    let deaths = [];
+    gameState.agents = gameState.agents.filter(agent => {
+        agent.age += 2; 
+        agent.energy -= 8; 
+        
+        let dieProb = 0;
+        if(agent.age > agent.maxAge) dieProb += 0.3;
+        if(agent.energy <= 0) dieProb += 0.6;
+        
+        if (agent.state === AGENT_STATES.FIGHTING && Math.random() < 0.2) {
+             dieProb = 1.0; 
+             logTerm(`${agent.name} KILLED IN ACTION`, "red");
+        }
+        
+        if(Math.random() < dieProb) {
+            deaths.push(agent);
+            if(agent.factionId) {
+                const f = gameState.factions.find(fac => fac.id === agent.factionId);
+                if(f) f.members = f.members.filter(id => id !== agent.id);
+            }
+            gameState.mapObjects.push({ x: agent.x, y: agent.y, type: ENTITY_TYPES.GRAVE, id: 'grave'+agent.id });
+            return false;
+        }
+        return true;
+    });
+
+    deaths.forEach(d => {
+        gameState.addLog(`${d.name} (${d.gender === 'Male'?'♂':'♀'}, ${d.age}岁) 离世了。`, 'death');
+    });
+    
+    if (gameState.agents.length === 0) {
+        logTerm("POPULATION EXTINCT. SIMULATION ENDED.", "red");
+        await new Promise(r => setTimeout(r, 1000));
+        triggerGameOver();
+        return; 
+    }
+
+    // 2. Birth Logic
+    let newBabies = [];
+    if(gameState.globalResources.food > gameState.agents.length * 5 && gameState.agents.length < CONFIG.MAX_POPULATION) {
+        for(let k=0; k<15; k++) {
+            const p1 = gameState.agents[Math.floor(Math.random()*gameState.agents.length)];
+            const p2 = gameState.agents[Math.floor(Math.random()*gameState.agents.length)];
+            
+            if(p1 && p2 && p1.id !== p2.id) {
+                if (p1.gender !== p2.gender && p1.age >= 12 && p2.age >= 12) {
+                    gameState.spawnAgent([p1.name, p2.name]);
+                    gameState.globalResources.food -= 20; 
+                    newBabies.push("Newborn");
+                }
+            }
+        }
+    }
+
+    // 3. Animal Spawn
+    if(gameState.animals.length < 15 && Math.random() < 0.6) {
+        gameState.animals.push(new Animal());
+    }
+
+    // 4. Role Evolution (King, Hero, Brave)
+    gameState.agents.forEach(agent => {
+        if(agent.role === ROLES.NONE && agent.age > 16 && Math.random() < 0.05) { // 5% chance per 2 years
+            const rand = Math.random();
+            if (rand < 0.1) {
+                agent.role = agent.gender === 'Male' ? ROLES.KING : ROLES.QUEEN;
+                gameState.addLog(`${agent.name} 加冕成为了 ${agent.role.name}！`, 'evolve');
+                logTerm(`${agent.name} became ${agent.role.name}!`, "#fbbf24");
+            } else if (rand < 0.4) {
+                agent.role = ROLES.HERO;
+                gameState.addLog(`${agent.name} 觉醒成为了 ${agent.role.name}！`, 'evolve');
+                logTerm(`${agent.name} became ${agent.role.name}!`, "#60a5fa");
+            } else {
+                agent.role = ROLES.BRAVE;
+                gameState.addLog(`${agent.name} 成为了 ${agent.role.name}！`, 'evolve');
+                logTerm(`${agent.name} became ${agent.role.name}!`, "#f87171");
+            }
+        }
+    });
+
+    // Gemini Logic
+    const worldState = {
+        year: gameState.day,
+        population: gameState.agents.length,
+        deaths: deaths.length,
+        births: newBabies.length,
+        resources: gameState.globalResources,
+        knowledge: gameState.knowledge,
+        factions: gameState.factions.map(f => ({ name: f.name, count: f.members.length })),
+        agentsSample: gameState.agents.slice(0, 5).map(a => ({
+            name: a.name, age: a.age, job: a.state
+        }))
+    };
+
+    const prompt = `
+    Roleplay AI God. Year ${worldState.year}.
+    Stats: Pop ${worldState.population}, Deaths ${worldState.deaths}, Births ${worldState.births}.
+    Resources: ${JSON.stringify(worldState.resources)}.
+    Factions: ${JSON.stringify(worldState.factions)}.
+    
+    *CRITICAL*: Ensure survival. Max pop 1000.
+    
+    TASKS:
+    1. Invent tech/structure (if viable).
+    2. Manage factions (form/join/**CONFLICT**). If Conflict, say "WAR" in update.
+    3. Plan next years.
+    
+    RESPONSE JSON:
+    {
+        "invention": { "name": "string", "description": "string", "unlocked": boolean },
+        "factions_update": [ { "action": "create"|"join"|"war", "name": "string", "members": ["string"], "color": "hex", "agentName": "string", "factionName": "string" } ],
+        "agent_plans": [ { "agentName": "string", "thought": "string", "actions": [{"type": "string", "target": "string"}] } ],
+        "oracle": "Prophecy (Chinese)"
+    }
+    `;
+
+    progress.style.width = "50%";
+    
+    let aiResponse = { invention: null, factions_update: [], agent_plans: [], oracle: "岁月流逝..." };
+    try {
+        const raw = await callGemini(prompt, true);
+        if (raw) {
+            aiResponse = JSON.parse(raw);
+        } else {
+            // OFFLINE MODE
+            throw new Error("Force Offline");
+        }
+    } catch(e) { 
+        logTerm("AI OFFLINE - SWITCHING TO SIMULATION MATRIX", "yellow");
+        aiResponse = MockAI.generateNightCycle(worldState);
+    }
+
+    progress.style.width = "80%";
+
+    // Apply AI decisions
+    if(aiResponse.invention && aiResponse.invention.unlocked && !gameState.knowledge.includes(aiResponse.invention.name)) {
+        gameState.knowledge.push(aiResponse.invention.name);
+        logTerm(`TECH: ${aiResponse.invention.name}`, "#facc15");
+        gameState.addLog(`💡 科技: ${aiResponse.invention.name}`, 'tech');
+        const popup = document.getElementById('tech-notification');
+        document.getElementById('tech-name').innerText = aiResponse.invention.name;
+        popup.classList.remove('hidden');
+        setTimeout(() => popup.classList.add('hidden'), 5000);
+    }
+    
+    if(aiResponse.factions_update) {
+        aiResponse.factions_update.forEach(u => {
+            if(u.action === 'create') {
+                const f = { id: Math.random().toString(36), name: u.name, color: u.color||'#fff', members: [] };
+                gameState.factions.push(f);
+                gameState.addLog(`🏁 部落建立: ${u.name}`, 'war');
+            } else if(u.action === 'join') {
+                const f = gameState.factions.find(fa => fa.name === u.factionName);
+                const a = gameState.agents.find(ag => ag.name === u.agentName);
+                if(f && a) { a.factionId = f.id; f.members.push(a.id); }
+            } else if (u.action === 'war') {
+                gameState.addLog(`⚔️ 战争爆发: ${u.name}`, 'war');
+                const f = gameState.factions.find(fa => fa.name === u.name);
+                if(f) {
+                    f.members.forEach(mid => {
+                        const a = gameState.agents.find(ag => ag.id === mid);
+                        if(a) a.state = AGENT_STATES.FIGHTING;
+                    });
+                }
+            }
+        });
+    }
+
+    if(aiResponse.agent_plans) {
+        aiResponse.agent_plans.forEach(p => {
+            const a = gameState.agents.find(ag => ag.name === p.agentName);
+            if(a) {
+                a.planQueue = p.actions.map(act => ({ type: act.type, targetId: null, structureName: act.type==='build'?act.target:null }));
+            }
+        });
+    }
+
+    document.getElementById('oracle-text').innerText = aiResponse.oracle;
+    
+    progress.style.width = "100%";
+    await new Promise(r => setTimeout(r, 1000));
+
+    gameState.day += 2; 
+    gameState.time = CONFIG.DAY_START_HOUR * 60;
+    document.getElementById('clock-day').innerText = `Year ${gameState.day}`;
+    
+    if(Math.random() > 0.3) {
+        for(let i=0; i<8; i++) gameState.mapObjects.push({ x: Math.random()*CONFIG.CANVAS_WIDTH, y: Math.random()*CONFIG.CANVAS_HEIGHT, type: ENTITY_TYPES.BUSH, id: Math.random().toString() });
+    }
+
+    modal.classList.add('hidden');
+    document.getElementById('night-mask').style.opacity = 0;
+    
+    // Check if the user paused manually, if not, unpause
+    // Note: We force pause during night processing, we should restore previous state ideally
+    // For simplicity, we unpause if the button says "Pause"
+    const btnText = document.getElementById('btn-pause').innerText;
+    gameState.paused = (btnText === "▶️");
+    gameState.nightMode = false;
+    
+    renderAgentsList();
+    closeChat();
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    // Objects
+    gameState.mapObjects.forEach(obj => {
+        ctx.font = "20px serif";
+        ctx.fillText(obj.type.char, obj.x - 10, obj.y + 8);
+    });
+    
+    // Structures
+    gameState.structures.forEach(str => {
+        ctx.font = "24px serif";
+        ctx.fillText(str.char, str.x - 12, str.y + 8);
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = "10px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(str.name, str.x, str.y + 20);
+    });
+    
+    // Animals
+    gameState.animals.forEach(anim => {
+        ctx.font = "20px serif";
+        ctx.fillText(anim.species.char, anim.x - 10, anim.y + 8);
+    });
+
+    // Agents
+    gameState.agents.forEach(agent => {
+        const faction = gameState.factions.find(f => f.id === agent.factionId);
+        ctx.fillStyle = faction ? faction.color : agent.color;
+        
+        ctx.beginPath();
+        ctx.arc(agent.x, agent.y, 8, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Gender indicator
+        ctx.fillStyle = agent.gender === 'Male' ? '#60a5fa' : '#f472b6';
+        ctx.beginPath();
+        ctx.arc(agent.x + 6, agent.y - 6, 3, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Role Indicator
+        if (agent.role !== ROLES.NONE) {
+            ctx.font = "12px serif";
+            ctx.fillText(agent.role.char, agent.x - 14, agent.y - 10);
+        }
+        
+        if(agent.id === selectedAgentId) {
+            ctx.strokeStyle = '#fbbf24';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+
+        ctx.fillStyle = '#fff';
+        ctx.font = "10px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(agent.name, agent.x, agent.y - 12);
+        
+        // Hunger bar
+        ctx.fillStyle = 'red';
+        ctx.fillRect(agent.x - 8, agent.y + 10, 16, 3);
+        ctx.fillStyle = '#4ade80';
+        ctx.fillRect(agent.x - 8, agent.y + 10, 16 * (agent.energy/100), 3);
+    });
+}
+
+function findNearestResource(agent) {
+    let nearest = null;
+    let minD = 9999;
+    gameState.mapObjects.forEach(o => {
+        const d = Math.hypot(agent.x - o.x, agent.y - o.y);
+        if(d < minD) { minD = d; nearest = o; }
+    });
+    return nearest;
+}
+
+function formatTime(m) {
+    const hh = Math.floor(m/60);
+    const mm = Math.floor(m%60);
+    return `${hh.toString().padStart(2,'0')}:${mm.toString().padStart(2,'0')}`;
+}
+
+canvas.onclick = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    
+    const clicked = gameState.agents.find(a => Math.hypot(a.x - x, a.y - y) < 20);
+    if(clicked) {
+        selectedAgentId = clicked.id;
+        renderAgentsList();
+        
+        const modal = document.getElementById('chat-modal');
+        document.getElementById('chat-title').innerText = `INTERVIEW: ${clicked.name}`;
+        
+        let roleInfo = clicked.role !== ROLES.NONE ? `职业: <span style="color:${clicked.role.color}">${clicked.role.char} ${clicked.role.name}</span><br>` : '';
+        let info = `${roleInfo}性别: ${clicked.gender === 'Male' ? '男' : '女'}<br>`;
+        info += `年龄: ${clicked.age}岁<br>`;
+        info += `状态: ${clicked.state} (E:${Math.floor(clicked.energy)})<br>`;
+        if(clicked.parents) info += `父母: ${clicked.parents.join(', ')}<br>`;
+        info += `最近记忆: ${clicked.memories[clicked.memories.length-1] || '...'}`;
+        
+        document.getElementById('chat-content').innerHTML = info;
+        modal.classList.remove('hidden');
+    } else {
+        selectedAgentId = null;
+        renderAgentsList();
+        document.getElementById('chat-modal').classList.add('hidden');
+    }
+}
+function closeChat() { document.getElementById('chat-modal').classList.add('hidden'); }
+
+async function askSelectedAgent() {
+    const agent = gameState.agents.find(a => a.id === selectedAgentId);
+    if(!agent) return;
+    const btn = document.getElementById('btn-ask-gemini');
+    const content = document.getElementById('chat-content');
+    btn.innerText = "Thinking...";
+    let roleDesc = agent.role !== ROLES.NONE ? `Role: ${agent.role.name}` : '';
+    const prompt = `Roleplay ${agent.name} (Age ${agent.age}, ${agent.gender}, ${agent.personality}, ${roleDesc}). World Year ${gameState.day}. Say something short. (Chinese)`;
+    
+    let text = null;
+    try {
+        text = await callGemini(prompt);
+        if (!text) throw new Error("Offline");
+    } catch(e) {
+        text = MockAI.generateDialogue(agent);
+    }
+    
+    content.innerHTML += `<br><br><strong class="text-purple-300">${agent.name}:</strong> "${text}"`;
+    btn.innerText = "✨ 询问 Gemini";
+}
+
+function loop() {
+    if(!gameState.paused) {
+        gameState.time += (24*60 / CONFIG.DAY_DURATION_SECONDS) / CONFIG.FPS;
+        document.getElementById('clock-time').innerText = formatTime(gameState.time);
+        if(gameState.time >= CONFIG.NIGHT_START_HOUR * 60) runNightCycle();
+        gameState.agents.forEach(a => a.update());
+        gameState.animals.forEach(a => a.update());
+        updateSelectionRing();
+    }
+    draw();
+    requestAnimationFrame(loop);
+}
+
+renderAgentsList();
+loop();
+</script>
+</body>
+</html>
